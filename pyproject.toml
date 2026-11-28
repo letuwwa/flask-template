@@ -11,16 +11,16 @@ dependencies = [
     "flask-limiter>=4.1.1",
     "flask-migrate>=4.1.0",
     "flask-sqlalchemy>=3.1.1",
-    "gunicorn>=26.2.0",
-    "psycopg2-binary>=2.9.12",
-    "python-dotenv>=1.2.3",
+    "gunicorn>=27.0.1",
+    "psycopg2-binary>=2.9.13",
+    "python-dotenv>=1.2.4",
 ]
 
 [dependency-groups]
 dev = [
-    "pytest>=9.1.1",
+    "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
-    "ruff>=0.16.4",
+    "ruff>=0.17.6",
 ]
 
 [tool.pytest.ini_options]

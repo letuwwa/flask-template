@@ -6,9 +6,9 @@ and role-based admin protection.
 
 ## Stack
 
-- Python 3.14.7
+- Python 3.14.10
 - Flask 3
-- PostgreSQL 18.6
+- PostgreSQL 18.7
 - SQLAlchemy and Flask-Migrate
 - Flask-JWT-Extended
 - Flask-Limiter
@@ -18,7 +18,7 @@ and role-based admin protection.
 
 ## Requirements
 
-- Python 3.14+ (the container currently uses 3.14.7)
+- Python 3.14+ (the container currently uses 3.14.10)
 - uv
 - PostgreSQL for local development, or Docker Compose for the full stack
 

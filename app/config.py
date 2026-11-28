@@ -106,4 +106,10 @@ class Config:
             "TOKEN_BLOCKLIST_CLEANUP_INTERVAL", 3600, minimum=1
         )
         self.MAX_CONTENT_LENGTH = _env_int("MAX_CONTENT_LENGTH", 1_048_576, minimum=1)
-        self.SQLALCHEMY_DATABASE_URI = _required_env("DATABASE_URL")
+        database_url = _required_env("DATABASE_URL")
+        if database_url.startswith("postgresql://"):
+            # SQLAlchemy 2.1 defaults to psycopg 3 for unqualified PostgreSQL URLs.
+            database_url = database_url.replace(
+                "postgresql://", "postgresql+psycopg2://", 1
+            )
+        self.SQLALCHEMY_DATABASE_URI = database_url

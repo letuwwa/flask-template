@@ -1,6 +1,6 @@
-ARG PYTHON_VERSION=3.14.7
+ARG PYTHON_VERSION=3.14.10
 
-FROM ghcr.io/astral-sh/uv:0.12.5 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
 FROM python:${PYTHON_VERSION}-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
