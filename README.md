@@ -278,6 +278,12 @@ role and active status, not the role claim from an old token.
 
 ## Quality
 
+GitHub Actions runs the test suite on every push and pull request, and can also
+be started manually from the Actions tab. The workflow installs locked uv
+dependencies using the Python version in `.python-version`, tests against both
+SQLite and a disposable PostgreSQL 18 service, and enforces the 85% coverage
+minimum for each run. No repository secrets are required.
+
 Run Ruff:
 
 ```bash
