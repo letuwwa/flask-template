@@ -1,6 +1,7 @@
 import pytest
 
-from app.routers.utils.auth import login_identifier, validate_register_payload
+from app.routers.utils.auth import login_identifier
+from app.routers.utils.users import validate_register_payload
 
 
 @pytest.fixture

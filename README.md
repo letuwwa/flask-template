@@ -1,7 +1,7 @@
 # Flask Template
 
 A Flask API starter with PostgreSQL, SQLAlchemy, and Alembic migrations. It
-includes user registration, password hashing, JWT sessions, role checks, CORS,
+includes user registration, password hashing, JWT sessions, profile updates, CORS,
 and rate limiting. Gunicorn serves the API in Docker, and uv manages Python
 and project dependencies.
 
@@ -97,23 +97,24 @@ storage and run migrations once as a separate deployment step.
 
 ## API
 
-Send JSON to registration and login. For token-based requests, send
+User routes live in the users module; login, refresh, and logout live in auth.
+Send JSON to registration, login, and profile updates. For token-based requests, send
 `Authorization: Bearer <token>`.
 
 | Method and path | Input | Success |
 | --- | --- | --- |
 | `GET /` | None | `200` if the database is reachable |
-| `POST /auth/register` | Registration JSON | `201` with `user` and `tokens` |
+| `POST /users` | Registration JSON | `201` with `user` and `tokens` |
 | `POST /auth/login` | `password` and an `identifier`, `email`, or `username` | `200` with `user` and `tokens` |
 | `POST /auth/refresh` | Refresh token | `200` with a new `access_token` |
 | `POST /auth/logout` | Access or refresh token | `200` after revoking the session |
-| `GET /auth/me` | Access token | `200` with `user` |
-| `GET /auth/admin-only` | Access token for an active admin | `200` with `message` and `user_id` |
+| `GET /users/me` | Access token | `200` with `user` |
+| `PATCH /users/me` | Access token and profile JSON | `200` with updated `user` |
 
 Register a user:
 
 ```bash
-curl -sS http://127.0.0.1:5000/auth/register \
+curl -sS http://127.0.0.1:5000/users \
   -H 'Content-Type: application/json' \
   -d '{"email":"user@example.com","username":"exampleuser","first_name":"Example","last_name":"User","password":"example-password-123"}'
 ```
@@ -121,9 +122,31 @@ curl -sS http://127.0.0.1:5000/auth/register \
 Use the returned `tokens.access_token` to check the account:
 
 ```bash
-curl -sS http://127.0.0.1:5000/auth/me \
+curl -sS http://127.0.0.1:5000/users/me \
   -H 'Authorization: Bearer <access_token>'
 ```
+
+Update one or more profile fields with an access token:
+
+```bash
+curl -sS -X PATCH http://127.0.0.1:5000/users/me \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <access_token>' \
+  -d '{"first_name":"Updated","username":"updateduser"}'
+```
+
+Updates accept `email`, `username`, `first_name`, and `last_name`, using the
+same validation and normalization as registration. Omitted fields stay unchanged.
+Empty or malformed bodies, invalid values, and unsupported fields (including
+`id`, `password`, `password_hash`, `role`, and `is_active`) return `400`.
+Email or username conflicts return `409`; failed updates leave the profile
+unchanged. Updates apply only to the authenticated user and require an active
+account. Responses never include password hashes, and auth and user responses
+include `Cache-Control: no-store`.
+
+The old `/auth/register`, `/auth/me`, and `/auth/admin-only` endpoints have
+been removed without aliases. Use `POST /users` and `GET /users/me` for
+registration and account lookup; the demo admin endpoint has no replacement.
 
 Registration requires all five fields. Email must have an address-like format
 and be at most 255 characters. Usernames must be 3–100 characters and use
@@ -134,7 +157,7 @@ and cannot contain NUL characters.
 
 New users receive the `regular` role. The base migration creates the tables
 without provisioning an admin. Refresh and account endpoints check the user's
-current account status, and the admin route also checks the current database role.
+current account status.
 Registration is limited to 5 requests per hour per client address and
 login to 10 requests per minute.
 
@@ -191,6 +214,8 @@ uvx pip-audit -r /tmp/flask-template-audit-requirements.txt --no-deps --disable-
 | Path | Purpose |
 | --- | --- |
 | [`run.py`](run.py) and [`app/`](app/) | WSGI entry point, app factory, configuration, models, and routes |
+| [`app/routers/auth.py`](app/routers/auth.py) | Login, token refresh, and logout |
+| [`app/routers/users.py`](app/routers/users.py) | Registration, account lookup, and profile updates |
 | [`migrations/`](migrations/) | Alembic configuration and database revisions |
 | [`docker/`](docker/) | Container entry point and database readiness check |
 | [`tests/`](tests/) | API, startup, configuration, and migration tests |

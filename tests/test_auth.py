@@ -6,21 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.extensions import cleanup_expired_tokens, db
-from app.models import TokenBlocklist, User, UserRole
-
-REGISTER_PAYLOAD = {
-    "email": "user@example.com",
-    "username": "exampleuser",
-    "first_name": "Example",
-    "last_name": "User",
-    "password": "password123456",
-}
-
-
-def register(client):
-    response = client.post("/auth/register", json=REGISTER_PAYLOAD)
-    assert response.status_code == 201
-    return response.get_json()["tokens"]
+from app.models import TokenBlocklist, User
+from tests.helpers import REGISTER_PAYLOAD, register
 
 
 def test_logout_revokes_access_and_refresh_tokens(client):
@@ -34,7 +21,7 @@ def test_logout_revokes_access_and_refresh_tokens(client):
     assert response.status_code == 200
     assert (
         client.get(
-            "/auth/me",
+            "/users/me",
             headers={"Authorization": f"Bearer {tokens['access_token']}"},
         ).status_code
         == 401
@@ -66,7 +53,7 @@ def test_refresh_preserves_session_revocation(client):
     )
     assert (
         client.get(
-            "/auth/me",
+            "/users/me",
             headers={"Authorization": f"Bearer {access_token}"},
         ).status_code
         == 401
@@ -121,24 +108,13 @@ def test_authentication_responses_disable_caching(client):
 
 def test_oversized_request_returns_json_error(client):
     response = client.post(
-        "/auth/register",
+        "/users",
         data=b"x" * 1_048_577,
         content_type="application/json",
     )
 
     assert response.status_code == 413
     assert response.get_json() == {"message": "Request body is too large"}
-
-
-def test_registration_conflicts_with_two_different_users(client):
-    register(client)
-    second = {**REGISTER_PAYLOAD, "email": "second@example.com", "username": "second"}
-    assert client.post("/auth/register", json=second).status_code == 201
-
-    response = client.post(
-        "/auth/register", json={**REGISTER_PAYLOAD, "username": "second"}
-    )
-    assert response.status_code == 409
 
 
 def test_logout_retains_revocation_for_access_tokens_after_refresh_expiry(
@@ -173,7 +149,7 @@ def test_logout_retains_revocation_for_access_tokens_after_refresh_expiry(
     assert cleanup_expired_tokens() == 0
     assert (
         client.get(
-            "/auth/me", headers={"Authorization": f"Bearer {access_token}"}
+            "/users/me", headers={"Authorization": f"Bearer {access_token}"}
         ).status_code
         == 401
     )
@@ -190,17 +166,6 @@ def test_legacy_refresh_token_can_be_refreshed_and_logged_out(client):
         "/auth/logout", headers={"Authorization": f"Bearer {access}"}
     )
     assert response.status_code == 200
-
-
-@pytest.mark.parametrize("field", ["email", "first_name", "last_name", "password"])
-@pytest.mark.parametrize("invalid", ["\u0000", "\ud800"])
-def test_registration_rejects_unstorable_text(client, field, invalid):
-    response = client.post(
-        "/auth/register",
-        json={**REGISTER_PAYLOAD, field: REGISTER_PAYLOAD[field] + invalid},
-    )
-    assert response.status_code == 400
-    assert field in response.get_json()["errors"]
 
 
 def test_login_rejects_oversized_password_without_hashing(client, monkeypatch):
@@ -234,31 +199,8 @@ def test_login_accepts_normalized_identifiers(client, key):
 
 @pytest.mark.parametrize("body", [None, [], "text", 42, {"email": []}])
 def test_malformed_registration_and_login_return_client_errors(client, body):
-    assert client.post("/auth/register", json=body).status_code == 400
+    assert client.post("/users", json=body).status_code == 400
     assert client.post("/auth/login", json=body).status_code == 401
-
-
-def test_registration_ignores_privileged_fields(client):
-    response = client.post(
-        "/auth/register", json={**REGISTER_PAYLOAD, "role": "admin", "is_active": False}
-    )
-    assert response.status_code == 201
-    user = response.get_json()["user"]
-    assert user["role"] == "regular"
-    assert user["is_active"] is True
-
-
-def test_admin_authorization_uses_current_database_role(client):
-    tokens = register(client)
-    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
-    assert client.get("/auth/admin-only", headers=headers).status_code == 403
-    user = db.session.scalars(select(User)).one()
-    user.role = UserRole.ADMIN
-    db.session.commit()
-    assert client.get("/auth/admin-only", headers=headers).status_code == 200
-    user.role = UserRole.REGULAR
-    db.session.commit()
-    assert client.get("/auth/admin-only", headers=headers).status_code == 403
 
 
 def test_disabled_user_cannot_login_refresh_or_access_protected_routes(client):
@@ -267,7 +209,7 @@ def test_disabled_user_cannot_login_refresh_or_access_protected_routes(client):
     user.is_active = False
     db.session.commit()
     assert client.post("/auth/login", json=REGISTER_PAYLOAD).status_code == 403
-    for path in ["/auth/me", "/auth/admin-only"]:
+    for path in ["/users/me"]:
         assert (
             client.get(
                 path, headers={"Authorization": f"Bearer {tokens['access_token']}"}
@@ -301,7 +243,7 @@ def test_logout_does_not_revoke_other_login_sessions(client):
     )
     assert (
         client.get(
-            "/auth/me", headers={"Authorization": f"Bearer {second['access_token']}"}
+            "/users/me", headers={"Authorization": f"Bearer {second['access_token']}"}
         ).status_code
         == 200
     )
@@ -311,7 +253,7 @@ def test_refresh_token_is_not_accepted_as_access_token(client):
     tokens = register(client)
     assert (
         client.get(
-            "/auth/me", headers={"Authorization": f"Bearer {tokens['refresh_token']}"}
+            "/users/me", headers={"Authorization": f"Bearer {tokens['refresh_token']}"}
         ).status_code
         == 422
     )
@@ -330,7 +272,7 @@ def test_deleted_user_token_is_rejected(client):
     db.session.commit()
     assert (
         client.get(
-            "/auth/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}
+            "/users/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}
         ).status_code
         == 401
     )
@@ -371,52 +313,7 @@ def test_integer_refresh_lifetime_preserves_session_expiry(app, client):
     assert access["sexp"] == refresh["sexp"] == refresh["exp"]
 
 
-def test_registration_handles_uniqueness_race_with_two_conflicts(client, monkeypatch):
-    register(client)
-    assert (
-        client.post(
-            "/auth/register",
-            json={
-                **REGISTER_PAYLOAD,
-                "email": "second@example.com",
-                "username": "second",
-            },
-        ).status_code
-        == 201
-    )
-    execute = db.session.execute
-    first_query = True
-
-    def simulate_stale_precheck(statement, *args, **kwargs):
-        nonlocal first_query
-        if first_query:
-            first_query = False
-            return execute(select(User.id).where(False))
-        return execute(statement, *args, **kwargs)
-
-    monkeypatch.setattr(db.session, "execute", simulate_stale_precheck)
-    response = client.post(
-        "/auth/register", json={**REGISTER_PAYLOAD, "username": "second"}
-    )
-    assert response.status_code == 409
-    assert len(db.session.scalars(select(User)).all()) == 2
-
-
-def test_registration_does_not_hide_unrelated_integrity_errors(client, monkeypatch):
-    def fail_commit():
-        raise IntegrityError("INSERT", {}, Exception("unrelated constraint"))
-
-    monkeypatch.setattr(db.session, "commit", fail_commit)
-    with pytest.raises(IntegrityError):
-        client.post("/auth/register", json=REGISTER_PAYLOAD)
-
-
-def test_registration_is_rate_limited(client):
-    responses = [client.post("/auth/register", json={}) for _ in range(6)]
-    assert [response.status_code for response in responses] == [400] * 5 + [429]
-
-
-@pytest.mark.parametrize("path", ["/auth/me", "/auth/admin-only"])
+@pytest.mark.parametrize("path", ["/users/me"])
 def test_protected_routes_require_a_valid_token(client, path):
     assert client.get(path).status_code == 401
     assert (
@@ -429,7 +326,7 @@ def test_signed_token_with_invalid_identity_is_rejected(client, identity):
     from flask_jwt_extended import create_access_token
 
     token = create_access_token(identity=identity)
-    response = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    response = client.get("/users/me", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 401
 
 
@@ -451,7 +348,9 @@ def test_expired_access_token_is_rejected(client):
         expires_delta=timedelta(seconds=-1),
     )
     assert (
-        client.get("/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code
+        client.get(
+            "/users/me", headers={"Authorization": f"Bearer {token}"}
+        ).status_code
         == 401
     )
 
@@ -486,7 +385,7 @@ def test_logout_does_not_hide_unrelated_integrity_errors(client, monkeypatch):
     tokens = register(client)
     # Complete scheduled cleanup before simulating an insert failure.
     headers = {"Authorization": f"Bearer {tokens['access_token']}"}
-    assert client.get("/auth/me", headers=headers).status_code == 200
+    assert client.get("/users/me", headers=headers).status_code == 200
 
     def fail_commit():
         raise IntegrityError("INSERT", {}, Exception("unrelated constraint"))
@@ -496,9 +395,7 @@ def test_logout_does_not_hide_unrelated_integrity_errors(client, monkeypatch):
         client.post("/auth/logout", headers=headers)
 
 
-@pytest.mark.parametrize(
-    ("path", "status"), [("/auth/register", 400), ("/auth/login", 401)]
-)
+@pytest.mark.parametrize(("path", "status"), [("/users", 400), ("/auth/login", 401)])
 def test_deeply_nested_json_returns_client_error(client, path, status):
     response = client.post(
         path,

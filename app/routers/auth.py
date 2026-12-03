@@ -11,63 +11,16 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.extensions import db, limiter
-from app.models import TokenBlocklist, User, UserRole
+from app.models import TokenBlocklist, User
 from app.routers.utils import (
     create_token_pair,
     json_body,
     login_identifier,
     string_value,
-    validate_register_payload,
 )
-from app.routers.utils.auth import MAX_PASSWORD_LENGTH
+from app.routers.utils.users import MAX_PASSWORD_LENGTH
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
-
-
-@auth_bp.post("/register", strict_slashes=False)
-@limiter.limit("5 per hour")
-def register():
-    data = json_body()
-    errors = validate_register_payload(data)
-    if errors:
-        return {"errors": errors}, 400
-
-    email = data["email"].strip().lower()
-    username = data["username"].strip().lower()
-
-    existing_user = db.session.execute(
-        select(User.id)
-        .where(or_(User.email == email, User.username == username))
-        .limit(1)
-    ).scalar_one_or_none()
-    if existing_user is not None:
-        return {"message": "Email or username is already registered"}, 409
-
-    user = User(
-        email=email,
-        username=username,
-        first_name=data["first_name"].strip(),
-        last_name=data["last_name"].strip(),
-        is_active=True,
-        role=UserRole.REGULAR,
-    )
-    user.set_password(data["password"])
-
-    db.session.add(user)
-    try:
-        db.session.commit()
-    except IntegrityError:
-        db.session.rollback()
-        existing_user = db.session.execute(
-            select(User.id)
-            .where(or_(User.email == email, User.username == username))
-            .limit(1)
-        ).scalar_one_or_none()
-        if existing_user is None:
-            raise
-        return {"message": "Email or username is already registered"}, 409
-
-    return {"user": user.to_dict(), "tokens": create_token_pair(user)}, 201
 
 
 @auth_bp.post("/login", strict_slashes=False)
@@ -149,33 +102,3 @@ def logout():
             raise
 
     return {"message": "Token revoked"}, 200
-
-
-@auth_bp.get("/me", strict_slashes=False)
-@jwt_required()
-def me():
-    if current_user is None:
-        return {"message": "User not found"}, 401
-
-    if not current_user.is_active:
-        return {"message": "User account is disabled"}, 403
-
-    return {"user": current_user.to_dict()}, 200
-
-
-@auth_bp.get("/admin-only", strict_slashes=False)
-@jwt_required()
-def admin_only():
-    if current_user is None:
-        return {"message": "User not found"}, 401
-
-    if not current_user.is_active:
-        return {"message": "User account is disabled"}, 403
-
-    if current_user.role != UserRole.ADMIN:
-        return {"message": "Admin access required"}, 403
-
-    return {
-        "message": "Admin access granted",
-        "user_id": str(current_user.id),
-    }, 200

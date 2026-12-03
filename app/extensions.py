@@ -44,7 +44,7 @@ def register_extensions(app: Flask) -> None:
     @app.after_request
     def add_security_headers(response):
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        if request.blueprint == "auth":
+        if request.blueprint in {"auth", "users"}:
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
