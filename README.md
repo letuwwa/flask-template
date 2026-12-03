@@ -98,7 +98,7 @@ storage and run migrations once as a separate deployment step.
 ## API
 
 User routes live in the users module; login, refresh, and logout live in auth.
-Send JSON to registration, login, and profile updates. For token-based requests, send
+Send JSON to registration, login, profile updates, and account deletion. For token-based requests, send
 `Authorization: Bearer <token>`.
 
 | Method and path | Input | Success |
@@ -110,6 +110,7 @@ Send JSON to registration, login, and profile updates. For token-based requests,
 | `POST /auth/logout` | Access or refresh token | `200` after revoking the session |
 | `GET /users/me` | Access token | `200` with `user` |
 | `PATCH /users/me` | Access token and profile JSON | `200` with updated `user` |
+| `DELETE /users/me` | Access token and current `password` JSON | `204` with no body |
 
 Register a user:
 
@@ -143,6 +144,25 @@ Email or username conflicts return `409`; failed updates leave the profile
 unchanged. Updates apply only to the authenticated user and require an active
 account. Responses never include password hashes, and auth and user responses
 include `Cache-Control: no-store`.
+
+Permanently delete your account:
+
+```bash
+curl -i -X DELETE http://127.0.0.1:5000/users/me \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <access_token>' \
+  -d '{"password":"example-password-123"}'
+```
+
+Deletion requires an active account, an access token, and the current password.
+Missing or malformed passwords return `400`; an incorrect password returns `401`.
+Requests are limited to 5 per minute per client address. Success returns `204`
+with no response body and permanently removes the user and their stored token
+revocations in one transaction. Other accounts are unaffected. All existing
+access and refresh tokens for the deleted user are rejected on subsequent
+requests. Repeating deletion with an old token returns `401`.
+The email and username can be registered again, but the new account receives a
+new ID and cannot use the deleted account's tokens.
 
 The old `/auth/register`, `/auth/me`, and `/auth/admin-only` endpoints have
 been removed without aliases. Use `POST /users` and `GET /users/me` for
@@ -215,7 +235,7 @@ uvx pip-audit -r /tmp/flask-template-audit-requirements.txt --no-deps --disable-
 | --- | --- |
 | [`run.py`](run.py) and [`app/`](app/) | WSGI entry point, app factory, configuration, models, and routes |
 | [`app/routers/auth.py`](app/routers/auth.py) | Login, token refresh, and logout |
-| [`app/routers/users.py`](app/routers/users.py) | Registration, account lookup, and profile updates |
+| [`app/routers/users.py`](app/routers/users.py) | Registration, account lookup, profile updates, and deletion |
 | [`migrations/`](migrations/) | Alembic configuration and database revisions |
 | [`docker/`](docker/) | Container entry point and database readiness check |
 | [`tests/`](tests/) | API, startup, configuration, and migration tests |

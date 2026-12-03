@@ -272,3 +272,245 @@ def test_user_registration_and_lookup_disable_caching(client):
     response = client.get("/users/me", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.fixture
+def deletion_account(client):
+    tokens = register(client)
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    user_id = db.session.scalars(select(User.id)).one()
+    # Complete scheduled cleanup before testing transaction failures.
+    assert client.get("/users/me", headers=headers).status_code == 200
+    return tokens, headers, user_id
+
+
+def test_delete_account_removes_only_its_data_and_rejects_all_sessions(
+    client, deletion_account
+):
+    from app.models import TokenBlocklist
+
+    tokens, headers, user_id = deletion_account
+    other_session = client.post("/auth/login", json=REGISTER_PAYLOAD).get_json()[
+        "tokens"
+    ]
+    revoked_session = client.post("/auth/login", json=REGISTER_PAYLOAD).get_json()[
+        "tokens"
+    ]
+    assert (
+        client.post(
+            "/auth/logout",
+            headers={"Authorization": f"Bearer {revoked_session['access_token']}"},
+        ).status_code
+        == 200
+    )
+    second_payload = {
+        **REGISTER_PAYLOAD,
+        "email": "second@example.com",
+        "username": "second",
+    }
+    second_response = client.post("/users", json=second_payload).get_json()
+    second_headers = {
+        "Authorization": f"Bearer {second_response['tokens']['access_token']}"
+    }
+    second_revoked = client.post("/auth/login", json=second_payload).get_json()[
+        "tokens"
+    ]
+    assert (
+        client.post(
+            "/auth/logout",
+            headers={"Authorization": f"Bearer {second_revoked['access_token']}"},
+        ).status_code
+        == 200
+    )
+    assert len(db.session.scalars(select(TokenBlocklist)).all()) == 2
+
+    response = client.delete(
+        "/users/me", headers=headers, json={"password": REGISTER_PAYLOAD["password"]}
+    )
+    assert response.status_code == 204
+    assert response.data == b""
+    assert response.headers["Cache-Control"] == "no-store"
+    db.session.expire_all()
+    assert db.session.get(User, user_id) is None
+    assert db.session.scalars(select(User)).one().to_dict() == second_response["user"]
+    assert (
+        db.session.scalars(select(TokenBlocklist)).one().user_id
+        == second_response["user"]["id"]
+    )
+    for session in (tokens, other_session):
+        access_headers = {"Authorization": f"Bearer {session['access_token']}"}
+        assert client.get("/users/me", headers=access_headers).status_code == 401
+        assert (
+            client.patch(
+                "/users/me", headers=access_headers, json={"first_name": "Changed"}
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/auth/refresh",
+                headers={"Authorization": f"Bearer {session['refresh_token']}"},
+            ).status_code
+            == 401
+        )
+    assert (
+        client.delete(
+            "/users/me",
+            headers=headers,
+            json={"password": REGISTER_PAYLOAD["password"]},
+        ).status_code
+        == 401
+    )
+    assert client.post("/auth/login", json=REGISTER_PAYLOAD).status_code == 401
+    assert (
+        client.get("/users/me", headers=second_headers).get_json()["user"]
+        == second_response["user"]
+    )
+    assert (
+        client.post(
+            "/auth/refresh",
+            headers={
+                "Authorization": f"Bearer {second_response['tokens']['refresh_token']}"
+            },
+        ).status_code
+        == 200
+    )
+
+    replacement = client.post("/users", json=REGISTER_PAYLOAD)
+    assert replacement.status_code == 201
+    assert replacement.get_json()["user"]["id"] != str(user_id)
+    assert client.get("/users/me", headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        [],
+        {},
+        "text",
+        {"password": None},
+        {"password": []},
+        {"password": ""},
+        {"password": "x" * 129},
+        {"password": "\x00"},
+        {"password": "\ud800"},
+    ],
+)
+def test_delete_rejects_malformed_password_before_hashing(
+    client, deletion_account, monkeypatch, body
+):
+    _, headers, user_id = deletion_account
+
+    def unexpected_hash(*args):
+        pytest.fail("Malformed passwords must be rejected before hashing")
+
+    monkeypatch.setattr(User, "check_password", unexpected_hash)
+    response = client.delete("/users/me", headers=headers, json=body)
+    assert response.status_code == 400
+    assert "password" in response.get_json()["errors"]
+    assert db.session.get(User, user_id) is not None
+
+
+def test_delete_rejects_incorrect_password(client, deletion_account):
+    _, headers, user_id = deletion_account
+    response = client.delete(
+        "/users/me", headers=headers, json={"password": "wrong-password"}
+    )
+    assert response.status_code == 401
+    assert response.get_json() == {"message": "Invalid credentials"}
+    assert db.session.get(User, user_id) is not None
+
+
+@pytest.mark.parametrize(
+    "kind, status",
+    [
+        (None, 401),
+        ("invalid", 422),
+        ("refresh_token", 422),
+        ("expired", 401),
+        ("revoked", 401),
+    ],
+)
+def test_delete_requires_valid_access_token(client, deletion_account, kind, status):
+    from datetime import timedelta
+
+    from flask_jwt_extended import create_access_token
+
+    tokens, headers, user_id = deletion_account
+    if kind == "expired":
+        token = create_access_token(
+            identity=str(user_id), expires_delta=timedelta(seconds=-1)
+        )
+    elif kind == "revoked":
+        assert client.post("/auth/logout", headers=headers).status_code == 200
+        token = tokens["access_token"]
+    else:
+        token = tokens.get(kind, "invalid")
+    request_headers = {"Authorization": f"Bearer {token}"} if kind else {}
+    assert (
+        client.delete(
+            "/users/me",
+            headers=request_headers,
+            json={"password": REGISTER_PAYLOAD["password"]},
+        ).status_code
+        == status
+    )
+    assert db.session.get(User, user_id) is not None
+
+
+def test_disabled_account_cannot_delete_itself(client, deletion_account):
+    _, headers, user_id = deletion_account
+    user = db.session.get(User, user_id)
+    user.is_active = False
+    db.session.commit()
+    assert (
+        client.delete(
+            "/users/me",
+            headers=headers,
+            json={"password": REGISTER_PAYLOAD["password"]},
+        ).status_code
+        == 403
+    )
+    assert db.session.get(User, user_id) is not None
+
+
+def test_deletion_is_rate_limited(client, deletion_account):
+    _, headers, user_id = deletion_account
+    responses = [
+        client.delete("/users/me", headers=headers, json={"password": "wrong"})
+        for _ in range(6)
+    ]
+    assert [response.status_code for response in responses] == [401] * 5 + [429]
+    assert db.session.get(User, user_id) is not None
+
+
+def test_delete_rolls_back_user_and_revocations_on_database_failure(
+    client, deletion_account, monkeypatch
+):
+    from app.models import TokenBlocklist
+
+    _, headers, user_id = deletion_account
+    revoked = client.post("/auth/login", json=REGISTER_PAYLOAD).get_json()["tokens"]
+    client.post(
+        "/auth/logout", headers={"Authorization": f"Bearer {revoked['access_token']}"}
+    )
+    original_commit = db.session.commit
+
+    def fail_commit():
+        # Flush to verify rollback restores both the user and its revocations.
+        db.session.flush()
+        raise IntegrityError("DELETE", {}, Exception("database failure"))
+
+    monkeypatch.setattr(db.session, "commit", fail_commit)
+    with pytest.raises(IntegrityError):
+        client.delete(
+            "/users/me",
+            headers=headers,
+            json={"password": REGISTER_PAYLOAD["password"]},
+        )
+    monkeypatch.setattr(db.session, "commit", original_commit)
+    db.session.expire_all()
+    assert db.session.get(User, user_id) is not None
+    assert db.session.scalars(select(TokenBlocklist)).one().user_id == str(user_id)
+    assert client.get("/users/me", headers=headers).status_code == 200
