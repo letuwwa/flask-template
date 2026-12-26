@@ -18,12 +18,16 @@ def test_invalid_integer_configuration_fails_fast(monkeypatch):
         _env_int("INVALID_INTEGER", 1)
 
 
-def test_short_production_secret_is_rejected(monkeypatch):
+@pytest.mark.parametrize("debug", ["false", "true"])
+def test_short_secret_is_rejected_in_every_mode(monkeypatch, debug):
     monkeypatch.setenv("SECRET_KEY", "short")
-    monkeypatch.setenv("FLASK_DEBUG", "false")
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    monkeypatch.setenv("FLASK_DEBUG", debug)
 
     with pytest.raises(RuntimeError, match="at least 32 bytes"):
         _secret_key()
+    with pytest.raises(RuntimeError, match="at least 32 bytes"):
+        _jwt_secret_key()
 
 
 def test_short_jwt_secret_is_rejected(monkeypatch):

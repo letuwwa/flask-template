@@ -339,6 +339,32 @@ def test_wrong_password_does_not_issue_tokens(client):
     assert response.get_json() == {"message": "Invalid credentials"}
 
 
+def test_login_hashes_password_for_unknown_and_known_accounts(client, monkeypatch):
+    register(client)
+    checked_hashes = []
+
+    def record_check(password_hash, password):
+        checked_hashes.append(password_hash)
+        return False
+
+    monkeypatch.setattr("app.models.user.check_password_hash", record_check)
+    responses = [
+        client.post(
+            "/auth/login",
+            json={"identifier": identifier, "password": "incorrect-password"},
+        )
+        for identifier in (REGISTER_PAYLOAD["email"], "missing@example.com")
+    ]
+
+    assert [response.status_code for response in responses] == [401, 401]
+    assert responses[0].get_json() == responses[1].get_json()
+    assert len(checked_hashes) == 2
+    # Equal method, cost parameters, and salt length mean equal work.
+    known, unknown = (value.split("$") for value in checked_hashes)
+    assert known[0] == unknown[0]
+    assert len(known[1]) == len(unknown[1])
+
+
 def test_expired_access_token_is_rejected(client):
     from flask_jwt_extended import create_access_token
 

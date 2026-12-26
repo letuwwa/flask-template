@@ -82,16 +82,18 @@ values for both launch methods.
 | Variable | Behavior |
 | --- | --- |
 | `DATABASE_URL` | Required in every mode. Compose supplies its internal URL. |
-| `SECRET_KEY` | Required outside debug mode. Use at least 32 bytes. |
+| `SECRET_KEY` | Required outside debug mode. If set and nonempty, it must be at least 32 bytes in every mode. |
 | `JWT_SECRET_KEY` | Optional. If set and nonempty, it must be at least 32 bytes. Otherwise JWT signing uses `SECRET_KEY`. |
-| `FLASK_DEBUG` | Defaults to `false` in app configuration. Debug mode allows development signing keys. |
+| `FLASK_DEBUG` | Defaults to `false` in app configuration. Debug mode uses public development signing keys when no keys are set. |
 | `CORS_ORIGINS` | A comma-separated list or `*`. The app default is `*`; Compose and the example allow `http://localhost:3000` and `http://127.0.0.1:3000`. |
 | `MAX_CONTENT_LENGTH` | Maximum request body size in bytes. Defaults to `1048576` (1 MiB). |
-| `RATELIMIT_STORAGE_URI` | Defaults to `memory://`, which tracks limits separately in each process. |
+| `RATELIMIT_STORAGE_URI` | Defaults to `memory://`, which tracks limits separately in each process. Use `redis://<host>:6379` to share limits; the Redis client is included. |
+| `TRUSTED_PROXY_COUNT` | Number of reverse proxies that append to `X-Forwarded-For`. Defaults to `0`, which ignores the header. Set it to the exact count: too low groups clients under a proxy address, and too high lets clients spoof theirs. |
 | `TOKEN_BLOCKLIST_CLEANUP_INTERVAL` | Interval in seconds between cleanup attempts during authenticated traffic in each process. Defaults to `3600`. |
 | `DATABASE_WAIT_TIMEOUT` | Container startup retry budget in seconds. Defaults to `60`. A connection attempt can extend past the deadline. |
 
 Body size, cleanup interval, and startup timeout must be positive integers.
+The trusted proxy count must be zero or a positive integer.
 Before running multiple workers or replicas, configure shared rate-limit
 storage and run migrations once as a separate deployment step.
 

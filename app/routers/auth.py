@@ -40,7 +40,10 @@ def login():
     user = db.session.execute(
         select(User).where(or_(User.email == identifier, User.username == identifier))
     ).scalar_one_or_none()
-    if user is None or not user.check_password(password):
+    if user is None:
+        User.check_dummy_password(password)
+        return {"message": "Invalid credentials"}, 401
+    if not user.check_password(password):
         return {"message": "Invalid credentials"}, 401
 
     if not user.is_active:

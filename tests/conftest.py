@@ -19,6 +19,7 @@ def app(monkeypatch, request):
     monkeypatch.setenv("JWT_SECRET_KEY", "test-jwt-secret-key-with-at-least-32-bytes")
     monkeypatch.setenv("FLASK_DEBUG", "false")
     monkeypatch.setenv("RATELIMIT_STORAGE_URI", "memory://")
+    monkeypatch.setenv("TRUSTED_PROXY_COUNT", "0")
     monkeypatch.setenv("MAX_CONTENT_LENGTH", "1048576")
     monkeypatch.setenv("TOKEN_BLOCKLIST_CLEANUP_INTERVAL", "3600")
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:3000")

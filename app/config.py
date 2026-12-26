@@ -50,32 +50,29 @@ def _env_csv(name: str, default: str = "*") -> str | list[str]:
 
 def _jwt_secret_key() -> str:
     value = os.getenv("JWT_SECRET_KEY")
-    if value and len(value.encode()) >= 32:
+    if value:
+        if len(value.encode()) < 32:
+            raise RuntimeError("JWT_SECRET_KEY must be at least 32 bytes")
         return value
 
-    if value:
-        raise RuntimeError("JWT_SECRET_KEY must be at least 32 bytes")
-
-    secret_key = os.getenv("SECRET_KEY")
-    if secret_key and len(secret_key.encode()) >= 32:
-        return secret_key
+    if os.getenv("SECRET_KEY"):
+        return _secret_key()
 
     if _env_bool("FLASK_DEBUG"):
         return "dev-jwt-secret-key-change-me-for-local-use-only"
 
     raise RuntimeError(
-        "JWT_SECRET_KEY environment variable is required unless SECRET_KEY is at "
-        "least 32 bytes"
+        "JWT_SECRET_KEY environment variable is required unless SECRET_KEY is set"
     )
 
 
 def _secret_key() -> str:
     value = os.getenv("SECRET_KEY")
-    if value and len(value.encode()) >= 32:
+    if value:
+        # Never swap a configured key for the public development one.
+        if len(value.encode()) < 32:
+            raise RuntimeError("SECRET_KEY must be at least 32 bytes")
         return value
-
-    if value and not _env_bool("FLASK_DEBUG"):
-        raise RuntimeError("SECRET_KEY must be at least 32 bytes")
 
     if _env_bool("FLASK_DEBUG"):
         return "dev-secret-key-change-me-for-local-use-only"
@@ -102,6 +99,7 @@ class Config:
             "CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
         )
         self.RATELIMIT_STORAGE_URI = os.getenv("RATELIMIT_STORAGE_URI", "memory://")
+        self.TRUSTED_PROXY_COUNT = _env_int("TRUSTED_PROXY_COUNT", 0)
         self.TOKEN_BLOCKLIST_CLEANUP_INTERVAL = _env_int(
             "TOKEN_BLOCKLIST_CLEANUP_INTERVAL", 3600, minimum=1
         )

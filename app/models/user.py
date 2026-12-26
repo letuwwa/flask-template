@@ -1,10 +1,14 @@
 import enum
+import secrets
 
 from sqlalchemy import Enum, String
 from sqlalchemy.orm import Mapped, mapped_column
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from app.models.base_model import BaseModel
+
+# Checked when no account matches, so login takes as long as for a real account.
+_DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(32))
 
 
 class UserRole(str, enum.Enum):
@@ -55,6 +59,10 @@ class User(BaseModel):
 
     def check_password(self, password: str) -> bool:
         return check_password_hash(self.password_hash, password)
+
+    @staticmethod
+    def check_dummy_password(password: str) -> None:
+        check_password_hash(_DUMMY_PASSWORD_HASH, password)
 
     def to_dict(self) -> dict[str, str | bool]:
         return {
